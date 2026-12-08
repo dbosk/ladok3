@@ -32,8 +32,11 @@ This way we can use the helper functions in our terminal.
 The design is that all functions output lines expected by [[ladok report]].
 This way, we can simply pipe the output of the main function to
 [[ladok -v report -f]] to report them.
-This also makes it easy to debug the script by running it in the terminal and 
+This also makes it easy to debug the script by running it in the terminal and
 seeing what it would report.
+Between the two we keep only the latest result for each student and
+component, since several Canvas rooms can give results for the same
+component (\cref{latest-result}).
 
 At [[-v]], [[ladok report]] logs three kinds of line, but only two of them
 call for action from us.
@@ -72,7 +75,9 @@ report_to_ladok() {
 
 # Only run if this is the main script
 if [[ "${BASH_SOURCE[0]}" == "${0}" ]]; then
-  main "$@" | report_to_ladok 2>&1 \
+  main "$@" \
+  | <<keep only the latest result for each student>> \
+  | report_to_ladok 2>&1 \
   | <<filter out non-actionable date drift>>
 fi
 @
@@ -275,8 +280,15 @@ all re-exams.
 The exams are given all around the year.
 They don't have the semester, but rather a date---so we should match on 2026 
 instead of 26.
-These rooms are also created shortly before the exam, so the errors ought to be 
+These rooms are also created shortly before the exam, so the errors ought to be
 fewer if we try to report on an unpublished course.
+Their names, like
+\enquote{DD1317 LAB2 [2025-11-28] Examination i datorsal}, have no semester
+after the course code, which matters when we extract the code
+(\cref{course-code}).
+When exam occasions have rooms of their own, a student who passed in more
+than one of them gets one result from each, of which we report only the
+latest (\cref{latest-result}).
 <<main script>>=
 # datorprov with optional survey
 report_components "DD1317.*LAB2.*20$(years_spring)" \
@@ -430,25 +442,120 @@ report_components() {
 }
 @
 
-The course code the is the first column of the output from
-[[canvaslms results]].
-The course code is the first word, separated from the rest by a space.
-So we simply drop everything after the first space.
-However, this doesn't work for the cases where IT has forgotten that space 
-between course code and semester.
+\subsection{Extracting the course code}\label{course-code}
 
-This means that we can't use [[split]] in [[awk]], since that would need a 
-space of other character to split on.
-We must instead resort to using regexes to extract the course code.
+The first column of the output from [[canvaslms results]] is the course code
+that [[canvaslms]] gives for the Canvas room.
+For our rooms that is the whole name of the room, which starts with the LADOK
+course code but continues differently depending on the room:
+\begin{description}
+\item[A course round] \enquote{DD1317 HT25}: the semester follows a space.
+\item[A round without the space] \enquote{DD1317HT21}: some years IT has
+  forgotten the space between course code and semester.
+\item[An exam room] \enquote{DD1317 LAB2 [2025-11-28] Examination i
+  datorsal}: there is no semester at all, but a component and a date.
+\end{description}
+We used to drop everything from the semester on, with
+[[sub(/ ?[HV]T.*/, "", $1)]].
+That handles the first two kinds, and it's why we couldn't simply split on the
+first space.
+But in an exam room there is no semester to find, so the whole name was left
+in the course column.
+
+That is worse than it looks, because [[ladok report]] doesn't compare the
+course code as a string.
+It finds the course with [[student.courses(code=course_code)]], which treats
+the code as a regular expression and searches for it in the student's course
+codes.
+In the exam room's name, [[[2025-11-28] ]] is a character class containing
+the range [[5-1]], so Python refuses to compile the pattern
+(\enquote{bad character range 5-1}) and every result from the room fails.
+A name without brackets would compile, but a pattern that long never occurs
+in the code [[DD1317]], so LADOK wouldn't find the course either.
+
+So instead of deleting what follows the course code, we keep the course code
+itself and drop the rest.
+All the codes we report on have two letters and four characters, of which the
+first three are digits, like [[DD1317]] and [[DA2215]]; we allow the last one
+to be a letter too.
+Since the pattern describes the code rather than what comes after it, it
+doesn't matter how the name continues: all three kinds above give
+[[DD1317]].
+
+A line whose first column doesn't start with a course code can't be reported
+anywhere.
+We print a message to standard error, which ends up in the cron mail, and drop
+the line instead of handing [[ladok report]] a pattern that may not even
+compile.
 <<change course column to only course code>>=
 awk -F '\t' -v OFS='\t' '{
-    sub(/ ?[HV]T.*/, "", $1)
-    print
+    if (match($1, /^[A-Z]{2}[0-9]{3}[0-9A-Z]/)) {
+        $1 = substr($1, 1, RLENGTH)
+        print
+    } else {
+        print "no course code in: " $1 > "/dev/stderr"
+    }
 }'
-@ We can do something similar for the component column, but we simply replace 
+@
+
+\subsection{Renaming the component}
+
+We can do something similar for the component column, but we simply replace 
 it with the desired component name.
 <<rename the component column to the desired component>>=
 awk -F '\t' -v OFS='\t' -v comp="$desired_component" '{ $2=comp; print }'
+@
+
+\subsection{Several results for the same student}\label{latest-result}
+
+Usually there is one line per student and component.
+But a component can get results from more than one Canvas room: the DD1317
+exam can have a room per exam occasion, and a student who registered again on
+a later course round can have results in both rounds' rooms, which are both
+inside our window of years.
+Both rooms then give a line for the same course code and component, which
+[[ladok report]] reports to the same LADOK result.
+
+One might worry that an old room would undo a newer result, for instance an
+old fail overwriting a later pass.
+That can't happen, because [[canvaslms results]] outputs only passing grades
+(A--E and P) unless we give it [[-F]], which we never do.
+So all such lines are passes.
+They still conflict, though.
+We run [[ladok report -f]], so the first line sets and finalises the result,
+and a later line with another date (or grade) finds a finalised result that
+differs from it.
+[[ladok report]] refuses to change a finalised result, so that line is an
+error in the cron mail, every night, until the result is attested.
+Worse, which line comes first depends on the order of the Canvas rooms, not
+on when the student passed.
+
+The result we want in LADOK is the latest one: it's the student's current
+result, and its date is when the student finished.
+So before we report, we keep only the line with the latest date for each
+course code, component and student.
+The dates are in ISO format (YYYY-MM-DD), so comparing them as strings
+compares them as dates.
+If two lines have the same date, we keep the first one; that would need two
+passes on the same day.
+This needs the course column to hold only the course code
+(\cref{course-code}), otherwise two exam rooms would differ in it and both
+lines would be kept.
+
+We apply this to all lines from [[main]], not only to the exam.
+For a component with only one line per student it changes nothing, and it
+covers every course where students can pass in more than one room.
+The filter must see all lines before it knows which one is the latest, so it
+holds back its output until [[main]] is done; that is no problem for a
+[[cron]] job.
+<<keep only the latest result for each student>>=
+awk -F '\t' -v OFS='\t' '{
+    key = $1 FS $2 FS $3
+    if (!(key in latest) || $5 > latest[key]) {
+        latest[key] = $5
+        line[key] = $0
+    }
+} END { for (key in line) print line[key] }'
 @
 
 
