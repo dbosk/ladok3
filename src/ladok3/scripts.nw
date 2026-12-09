@@ -38,27 +38,39 @@ On the way we keep only the best result for each student and component,
 since several Canvas rooms can give results for the same component
 (\cref{best-result}).
 
-At [[-v]], [[ladok report]] logs three kinds of line, but only two of them
+At [[-v]], [[ladok report]] logs four kinds of line, but only two of them
 call for action from us.
 It logs an [[INFO]] line for each result that is now finalised and waiting
 for us to attest it, and an [[ERROR]] line for each result whose
 already-attested grade conflicts with what we want to report---those we must
 de-attest and update manually in LADOK.
 Both belong in the cron mail.
-It also logs a [[WARNING]] when an attested result's examination date has
-drifted from the date we recompute from Canvas; but since the attested grade
-is already correct, that drift needs no action from us.
-For a course with many attested results these drift warnings would flood the
+
+The other two are [[WARNING]]s about dates, and neither needs action from us:
+\begin{description}
+\item[Date drift] An attested result's examination date has drifted from the
+  date we recompute from Canvas.
+  The attested grade is already correct, so [[ladok report]] leaves the result
+  as it is.
+\item[Date before the course start] A result's date is before the start of
+  the course round it is reported on, so [[ladok report]] uses the start date
+  instead.
+  This happens when a student registers on a later round to finish what's
+  left: their old results are reported on the new round, which started after
+  them.
+  [[ladok report]] has already corrected the date, so there is nothing left
+  for us to do.
+\end{description}
+Both are logged every night for the same old results, so they would flood the
 mail and bury the lines we actually act on, defeating the rule from the start
 of this chapter that the script should only speak up when it needs attention.
 
-We therefore drop just the drift line.
-We match on its message rather than on the [[WARNING]] level on purpose: the
-date-before-course-start warning is also a [[WARNING]], but it signals a
-genuinely suspect date that we want to keep seeing, so a level-based filter
-would be too blunt.
-The drift line is the only [[report]] log line containing the phrase
-\enquote{leaving the attested result as-is}, which makes it a precise anchor.
+We therefore drop these two warnings.
+We match on their messages rather than on the [[WARNING]] level, so that any
+other warning that [[ladok report]] gets later still reaches us.
+Each message has a phrase that no other [[report]] log line contains:
+\enquote{leaving the attested result as-is} and
+\enquote{using course start date instead}.
 Because [[report]] logs to standard error, we merge it into the pipe with
 [[2>&1]] before filtering.
 <<[[ladok.sh]]>>=
@@ -78,7 +90,7 @@ report_to_ladok() {
 # Only run if this is the main script
 if [[ "${BASH_SOURCE[0]}" == "${0}" ]]; then
   main "$@" | report_to_ladok 2>&1 \
-  | <<filter out non-actionable date drift>>
+  | <<filter out non-actionable date warnings>>
 fi
 @
 
@@ -111,15 +123,16 @@ Then we can actually run the [[ladok report]] command to report the results.
 We use the exponential backoff to avoid flooding the server, but also to avoid
 flooding ourselves.
 
-The filter drops the drift line and nothing else.
-This phrase is coupled to the exact wording of the attested date-drift
-warning in [[report.nw]]; if that message ever changes, this pattern must
-change with it.
+The filter drops the two date warnings and nothing else.
+Its phrases are coupled to the exact wording of the warnings in
+[[report.nw]]; if those messages ever change, the patterns must change with
+them.
 We append [[|| true]] because [[grep -v]] exits non-zero when it selects no
 lines---which is exactly the quiet, nothing-to-report run we want---and we
 don't want [[cron]] to treat that healthy run as a failure.
-<<filter out non-actionable date drift>>=
-grep -v "leaving the attested result as-is" || true
+<<filter out non-actionable date warnings>>=
+grep -v -e "leaving the attested result as-is" \
+        -e "using course start date instead" || true
 @
 
 We need to report more than once for a course.
