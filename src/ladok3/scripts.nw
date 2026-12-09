@@ -34,9 +34,9 @@ This way, we can simply pipe the output of the main function to
 [[ladok -v report -f]] to report them.
 This also makes it easy to debug the script by running it in the terminal and
 seeing what it would report.
-Between the two we keep only the latest result for each student and
-component, since several Canvas rooms can give results for the same
-component (\cref{latest-result}).
+On the way we keep only the best result for each student and component,
+since several Canvas rooms can give results for the same component
+(\cref{best-result}).
 
 At [[-v]], [[ladok report]] logs three kinds of line, but only two of them
 call for action from us.
@@ -70,34 +70,45 @@ main() {
 }
 
 report_to_ladok() {
-  <<report while ensuring we have a valid LADOK session>>
+  local results
+  results=$(<<keep only the best result for each student>>)
+  <<report [[results]] while ensuring we have a valid LADOK session>>
 }
 
 # Only run if this is the main script
 if [[ "${BASH_SOURCE[0]}" == "${0}" ]]; then
-  main "$@" \
-  | <<keep only the latest result for each student>> \
-  | report_to_ladok 2>&1 \
+  main "$@" | report_to_ladok 2>&1 \
   | <<filter out non-actionable date drift>>
 fi
 @
 
-To ensure we have a valid LADOK session, we run [[ladok student]] to 
+[[report_to_ladok]] first reads all the results from [[main]] and keeps the
+best one for each student (\cref{best-result}).
+That filter can't output anything before it has seen every line, so the
+results arrive all at once, after the whole Canvas phase.
+We read them before we touch LADOK, so that the session check below happens
+right before we use the session, not before a Canvas phase of unknown length.
+
+If there is nothing to report, we stop there.
+Handing [[ladok report]] an empty string would give it one empty line, which
+it can't split into the columns it expects.
+
+To ensure we have a valid LADOK session, we run [[ladok student]] to
 [[/dev/null]] until it succeeds.
 When it succeeds, we know the MFA has passed and can report the results.
-<<report while ensuring we have a valid LADOK session>>=
+<<report [[results]] while ensuring we have a valid LADOK session>>=
+[[ -n "$results" ]] || return 0
 local backoff=1
 until ladok student $ME; do
   sleep $backoff
   backoff=$((backoff * 2))
 done > /dev/null 2> /dev/null
-ladok -v report -f
+printf '%s\n' "$results" | ladok -v report -f
 <<constants>>=
 ME=de709f81-a867-11e7-8dbf-78e86dc2470c
 @ This will work since only the successful run will exit with zero.
 Then we can actually run the [[ladok report]] command to report the results.
-Only that last command will consume stdin.
-We use the exponential backoff to avoid flooding the server, but also to avoid 
+We use the exponential backoff to avoid flooding the server, but also to avoid
 flooding ourselves.
 
 The filter drops the drift line and nothing else.
@@ -288,7 +299,7 @@ after the course code, which matters when we extract the code
 (\cref{course-code}).
 When exam occasions have rooms of their own, a student who passed in more
 than one of them gets one result from each, of which we report only the
-latest (\cref{latest-result}).
+best (\cref{best-result}).
 <<main script>>=
 # datorprov with optional survey
 report_components "DD1317.*LAB2.*20$(years_spring)" \
@@ -446,14 +457,15 @@ report_components() {
 
 The first column of the output from [[canvaslms results]] is the course code
 that [[canvaslms]] gives for the Canvas room.
-For our rooms that is the whole name of the room, which starts with the LADOK
-course code but continues differently depending on the room:
+For our rooms it looks like the room's name: it starts with the LADOK course
+code but continues differently depending on the room:
 \begin{description}
 \item[A course round] \enquote{DD1317 HT25}: the semester follows a space.
 \item[A round without the space] \enquote{DD1317HT21}: some years IT has
   forgotten the space between course code and semester.
 \item[An exam room] \enquote{DD1317 LAB2 [2025-11-28] Examination i
-  datorsal}: there is no semester at all, but a component and a date.
+  datorsal -- kontrollskrivning}: there is no semester at all, but a
+  component and a date.
 \end{description}
 We used to drop everything from the semester on, with
 [[sub(/ ?[HV]T.*/, "", $1)]].
@@ -506,57 +518,89 @@ it with the desired component name.
 awk -F '\t' -v OFS='\t' -v comp="$desired_component" '{ $2=comp; print }'
 @
 
-\subsection{Several results for the same student}\label{latest-result}
+\subsection{Several results for the same student}\label{best-result}
 
 Usually there is one line per student and component.
-But a component can get results from more than one Canvas room: the DD1317
-exam can have a room per exam occasion, and a student who registered again on
-a later course round can have results in both rounds' rooms, which are both
-inside our window of years.
-Both rooms then give a line for the same course code and component, which
-[[ladok report]] reports to the same LADOK result.
+But sometimes several lines go to the same LADOK result:
+\begin{description}
+\item[Several rooms] The DD1317 exam can have a room per exam occasion, and a
+  student who registered again on a later course round can have results in
+  both rounds' rooms, which are both inside our window of years.
+\item[One room, two groups] For vetcyb (DA2215) we report both the
+  [[^INL1]] group and the [[Participation INL1]] group, renamed to INL1.
+\end{description}
+These lines have the same course code, component and student, and
+[[ladok report]] reports them all to the same LADOK result.
 
 One might worry that an old room would undo a newer result, for instance an
 old fail overwriting a later pass.
-That can't happen, because [[canvaslms results]] outputs only passing grades
-(A--E and P) unless we give it [[-F]], which we never do.
+That can't happen, because by default [[canvaslms results]] outputs only
+passing grades (its filter is [[^([A-EP]\+?|complete)$]]), and we never give
+it [[-F]] to include the fails.
 So all such lines are passes.
 They still conflict, though.
 We run [[ladok report -f]], so the first line sets and finalises the result,
-and a later line with another date (or grade) finds a finalised result that
+and a later line with another date or grade finds a finalised result that
 differs from it.
 [[ladok report]] refuses to change a finalised result, so that line is an
-error in the cron mail, every night, until the result is attested.
+error in the cron mail every night until the result is attested.
+If the grades differ, the error stays even after that, since it doesn't
+change an attested grade either.
 Worse, which line comes first depends on the order of the Canvas rooms, not
-on when the student passed.
+on the results themselves.
 
-The result we want in LADOK is the latest one: it's the student's current
-result, and its date is when the student finished.
-So before we report, we keep only the line with the latest date for each
-course code, component and student.
+So before we report, we keep only the best line for each course code,
+component and student: the one with the highest grade, and among lines with
+the same grade, the one with the latest date.
+We rank the grades with the A--F scale, where A is highest.
+The only pass on the P/F scale is P, so a P never competes with another
+grade; we give it, and any other grade outside A--E, the lowest rank, which
+leaves the decision to the date.
 The dates are in ISO format (YYYY-MM-DD), so comparing them as strings
 compares them as dates.
-If two lines have the same date, we keep the first one; that would need two
-passes on the same day.
+If two lines have the same grade and date, we keep the first one.
 This needs the course column to hold only the course code
 (\cref{course-code}), otherwise two exam rooms would differ in it and both
 lines would be kept.
+<<keep only the best result for each student>>=
+awk -F '\t' -v OFS='\t' '
+<<rank of a grade and comparison of results>>
+{
+    key = $1 FS $2 FS $3
+    if (!(key in line))
+        order[++n] = key
+    if (!(key in line) || better($4, $5, grade[key], date[key])) {
+        grade[key] = $4
+        date[key] = $5
+        line[key] = $0
+    }
+}
+END { for (i = 1; i <= n; i++) print line[order[i]] }'
+@
+
+A grade's rank is its position in [[EDCBA]], which gives A the highest rank,
+5.
+Anything that isn't a single one of those letters, such as P, gets 0.
+A result is better than the one we have if it has a higher grade, or the same
+grade and a later date.
+<<rank of a grade and comparison of results>>=
+function rank(g) {
+    return length(g) == 1 ? index("EDCBA", g) : 0
+}
+function better(g, d, best_g, best_d) {
+    if (rank(g) != rank(best_g))
+        return rank(g) > rank(best_g)
+    return d > best_d
+}
+@
 
 We apply this to all lines from [[main]], not only to the exam.
 For a component with only one line per student it changes nothing, and it
-covers every course where students can pass in more than one room.
-The filter must see all lines before it knows which one is the latest, so it
-holds back its output until [[main]] is done; that is no problem for a
-[[cron]] job.
-<<keep only the latest result for each student>>=
-awk -F '\t' -v OFS='\t' '{
-    key = $1 FS $2 FS $3
-    if (!(key in latest) || $5 > latest[key]) {
-        latest[key] = $5
-        line[key] = $0
-    }
-} END { for (key in line) print line[key] }'
-@
+covers every case above.
+We print the lines in the order we first saw each student and component, so
+the output keeps the order of [[main]], grouped by course and component.
+(Looping over the array with [[for (key in line)]] would give an arbitrary
+order.)
 
 
 \section{Reporting course grade}
