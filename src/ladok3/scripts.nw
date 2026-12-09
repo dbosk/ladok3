@@ -345,14 +345,24 @@ For vetcyb (DA2215) we have one component: INL1.
 It's just a few P/F-assignments and a mandatory survey.
 
 This course is given both in autumn and in spring.
-This means that we should adapt the regex to match spring and autumn 
+This means that we should adapt the regex to match spring and autumn
 separately---with spring and autumn adapted years.
+
+The assignment group for INL1 must be given as [[^INL1]], since the group
+regex [[INL1]] would also match the group \enquote{Participation INL1} below.
+But the [[^]] belongs only in the regex for Canvas, not in the component name
+we give LADOK.
+[[ladok report]] compares component names exactly, so it finds no component
+called [[^INL1]], and the best result (\cref{best-result}) would treat
+[[^INL1]] and INL1 as different components.
+So we use [[report_alt_components]], which takes the group regex and the
+LADOK component name separately.
 <<main script>>=
 # vetcyb
 SPRING_AUTUMN_YEARS="(HT$(years_autumn)|VT$(years_spring))"
-report_components "DA2215 ?${SPRING_AUTUMN_YEARS}" \
-                  ^INL1 \
-                  canvaslms.grades.conjunctavgsurvey
+report_alt_components "DA2215 ?${SPRING_AUTUMN_YEARS}" \
+                      ^INL1 INL1 \
+                      canvaslms.grades.conjunctavgsurvey
 @ However, we also want to report the \enquote{Participation INL1}.
 It's an alternative way to pass INL1, not an extra requirement: a student who
 has passed either group has passed INL1.
@@ -360,8 +370,8 @@ That's why each group gives a line of its own, and a student who has passed
 only the participation assignments still gets INL1 reported.
 When a student has passed both, we report only one of them
 (\cref{best-result}).
-But reporting it would require us to rewrite the name of the group to just INL1, so we 
-need to use the [[report_alt_components]] function.
+Here too the group isn't named like the component, so we use
+[[report_alt_components]] again, to rename it to INL1.
 Also, we need to use the [[canvaslms.grades.participation]] summary module to 
 get the participation grade (since those assignments consist only of 
 complete/incomplete and 0--100 grades).
