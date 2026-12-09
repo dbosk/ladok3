@@ -354,7 +354,13 @@ report_components "DA2215 ?${SPRING_AUTUMN_YEARS}" \
                   ^INL1 \
                   canvaslms.grades.conjunctavgsurvey
 @ However, we also want to report the \enquote{Participation INL1}.
-But that would require us to rewrite the name of the group to just INL1, so we 
+It's an alternative way to pass INL1, not an extra requirement: a student who
+has passed either group has passed INL1.
+That's why each group gives a line of its own, and a student who has passed
+only the participation assignments still gets INL1 reported.
+When a student has passed both, we report only one of them
+(\cref{best-result}).
+But reporting it would require us to rewrite the name of the group to just INL1, so we 
 need to use the [[report_alt_components]] function.
 Also, we need to use the [[canvaslms.grades.participation]] summary module to 
 get the participation grade (since those assignments consist only of 
