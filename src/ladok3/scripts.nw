@@ -328,14 +328,18 @@ report_components "DD1317 ?HT$(years_autumn)" \
 
 For the old version of the course, we simply have MAT1 instead of KAL1.
 And there was no mandatory survey.
-But we run it for a fixed number of years.
+We ran it for a fixed number of years, the rounds HT20--HT23.
+Those rounds are now older than our sliding window, so we no longer report
+them every night.
+We keep the calls, commented out, so that we can run them by hand for a
+student who finishes one of those rounds late.
 <<main script>>=
-report_components "DD1315 ?HT2[0-3]" \
-                  "LAB1"
-report_components "DD1315 ?HT2[0-3]" \
-                  "MAT1"
-report_components "DD1315 ?HT2[0-3]" \
-                  "LAB3"
+# report_components "DD1315 ?HT2[0-3]" \
+#                   "LAB1"
+# report_components "DD1315 ?HT2[0-3]" \
+#                   "MAT1"
+# report_components "DD1315 ?HT2[0-3]" \
+#                   "LAB3"
 @ We don't need to run LAB2 for it, because they have to reregister for the 
 newer course to do LAB2.
 
@@ -409,15 +413,17 @@ report_components "DD2520 ?VT$(years_spring)" \
                   canvaslms.grades.tilkryLAB1
 @
 
-Finally, let's do this also for the courses that I have given previous years.
+Finally, we did this also for the courses that I have given previous years.
+Like DD1315 above, their fixed rounds reach back beyond our sliding window,
+so we no longer run them every night but keep them to run by hand.
 <<main script>>=
 # tidigare kurser
 # DD1310 - prgm2[1-5]
-report_components "DD1310 ?HT2[1-5]" \
-                  "LAB1"
-report_components "DD1310 ?HT2[1-5]" \
-                  "LAB3" \
-                  canvaslms.grades.conjunctavgsurvey
+# report_components "DD1310 ?HT2[1-5]" \
+#                   "LAB1"
+# report_components "DD1310 ?HT2[1-5]" \
+#                   "LAB3" \
+#                   canvaslms.grades.conjunctavgsurvey
 @
 
 
