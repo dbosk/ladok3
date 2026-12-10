@@ -365,6 +365,15 @@ This course is given both in autumn and in spring.
 This means that we should adapt the regex to match spring and autumn
 separately---with spring and autumn adapted years.
 
+Unlike the other courses, vetcyb only needs to look one year back.
+So we set [[LOOKBACK=1]] for these calls, which gives, in December 2026,
+HT25, HT26, VT25 and VT26.
+Writing [[LOOKBACK=1]] in front of the function call, rather than as a
+statement of its own, changes it only for that call; the other courses keep
+the default.
+We still use the sliding window, rather than a fixed starting year, so that
+the window moves on by itself every year.
+
 The assignment group for INL1 must be given as [[^INL1]], since the group
 regex [[INL1]] would also match the group \enquote{Participation INL1} below.
 But the [[^]] belongs only in the regex for Canvas, not in the component name
@@ -376,7 +385,8 @@ So we use [[report_alt_components]], which takes the group regex and the
 LADOK component name separately.
 <<main script>>=
 # vetcyb
-SPRING_AUTUMN_YEARS="(HT$(years_autumn)|VT$(years_spring))"
+SPRING_AUTUMN_YEARS="(HT$(LOOKBACK=1 years_autumn)"
+SPRING_AUTUMN_YEARS+="|VT$(LOOKBACK=1 years_spring))"
 report_alt_components "DA2215 ?${SPRING_AUTUMN_YEARS}" \
                       ^INL1 INL1 \
                       canvaslms.grades.conjunctavgsurvey
