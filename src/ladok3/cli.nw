@@ -367,8 +367,21 @@ When the current environment does not have that package installed, a plain
 We still want the rest of the cached session---most importantly the cookies---so
 we retry with a tolerant unpickler that substitutes unknown non-core classes
 with placeholder handlers.
-After unpickling we drop those placeholders and warn, so the restored session
-can be repickled without depending on unavailable modules.
+After unpickling we drop those placeholders, so the restored session can be
+repickled without depending on unavailable modules.
+
+We log both steps at debug level, not as warnings.
+The cache file is shared by every program that uses [[ladok3]], and each
+may be installed in an environment of its own.
+When one of them has [[kthutils]] and stores its login handler, a program
+without [[kthutils]] (such as [[nytid]]) drops that handler again whenever
+it restores a session that such a program saved.
+When both kinds of program run in turn, as from cron, that happens on
+almost every run.
+The user cannot do anything about it, and the restored session works,
+cookies included.
+A warning would only be noise in every interactive run and cron mail.
+Anyone debugging a login problem sees the messages with [[-vv]].
 
 <<functions>>=
 class DroppedAutologinHandler(weblogin.AutologinHandler):
@@ -431,7 +444,8 @@ def drop_unimportable_handlers(ls):
   for handler in handlers:
     if isinstance(handler, DroppedAutologinHandler):
       missing = f"{handler.missing_module}.{handler.missing_name}"
-      warn(f"dropped cached handler {missing}: module unavailable")
+      logger.debug(f"dropped cached handler {missing}: "
+                   "module unavailable")
       dropped_handlers.append(missing)
     else:
       kept_handlers.append(handler)
@@ -480,8 +494,8 @@ except (AttributeError,
         ImportError,
         ModuleNotFoundError,
         pickle.UnpicklingError) as error:
-  warn("cache refers to unavailable optional classes, retrying without "
-       f"those handlers: {error}")
+  logger.debug("cache refers to unavailable optional classes, retrying "
+               f"without those handlers: {error}")
   ls = tolerant_pickle_loads(pickled_ls)
   drop_unimportable_handlers(ls)
   return ls
@@ -579,32 +593,38 @@ def test_tolerant_pickle_loads_keeps_core_failures():
     ladok3.cli.tolerant_pickle_loads(payload)
 
 
-def test_drop_unimportable_handlers_warns_and_prunes(monkeypatch):
+def cli_log_records(caplog):
+  """Return `(level, message)` for each record logged by `ladok3.cli`."""
+  return [(record.levelno, record.getMessage())
+          for record in caplog.records
+          if record.name == "ladok3.cli"]
+
+
+def test_drop_unimportable_handlers_logs_debug_and_prunes(caplog):
   dropped = ladok3.cli.dropped_handler_class(
     "optional.handlers", "RestorableHandler")()
   kept = RestorableHandler("kept")
   ls = FakeLadokSession([kept, dropped])
-  warnings = []
-
-  monkeypatch.setattr(ladok3.cli, "warn", warnings.append)
+  caplog.set_level(logging.DEBUG, logger="ladok3.cli")
 
   dropped_handlers = ladok3.cli.drop_unimportable_handlers(ls)
 
   assert dropped_handlers == ["optional.handlers.RestorableHandler"]
   assert ls.session._AutologinSession__handlers == [kept]
-  assert warnings == [
-    "dropped cached handler optional.handlers.RestorableHandler: "
-    "module unavailable"
+  assert cli_log_records(caplog) == [
+    (logging.DEBUG,
+     "dropped cached handler optional.handlers.RestorableHandler: "
+     "module unavailable")
   ]
 
 
 def test_restore_ladok_session_retries_with_tolerant_unpickler(monkeypatch,
-                                                               tmp_path):
+                                                               tmp_path,
+                                                               caplog):
   credentials = {"username": "alice", "password": "secret"}
-  warnings = []
   monkeypatch.setattr(ladok3.cli, "dirs",
                       types.SimpleNamespace(user_cache_dir=str(tmp_path)))
-  monkeypatch.setattr(ladok3.cli, "warn", warnings.append)
+  caplog.set_level(logging.DEBUG, logger="ladok3.cli")
 
   with importable_handler("optional.handlers") as handler_class:
     ladok3.cli.store_ladok_session(
@@ -613,11 +633,12 @@ def test_restore_ladok_session_retries_with_tolerant_unpickler(monkeypatch,
   ls = ladok3.cli.restore_ladok_session(credentials)
 
   assert ls.session._AutologinSession__handlers == []
-  assert len(warnings) == 2
-  assert warnings[0].startswith(
+  records = cli_log_records(caplog)
+  assert [level for level, _ in records] == [logging.DEBUG, logging.DEBUG]
+  assert records[0][1].startswith(
     "cache refers to unavailable optional classes, retrying without "
     "those handlers: ")
-  assert warnings[1] == (
+  assert records[1][1] == (
     "dropped cached handler optional.handlers.RestorableHandler: "
     "module unavailable")
 
