@@ -374,10 +374,12 @@ We log both steps at debug level, not as warnings.
 The cache file is shared by every program that uses [[ladok3]], and each
 may be installed in an environment of its own.
 When one of them has [[kthutils]] and stores its login handler, a program
-without [[kthutils]] (such as [[nytid]]) drops that handler again on every
-restore.
-So the condition recurs on almost every run, the user cannot do anything
-about it, and the restored session works, cookies included.
+without [[kthutils]] (such as [[nytid]]) drops that handler again whenever
+it restores a session that such a program saved.
+When both kinds of program run in turn, as from cron, that happens on
+almost every run.
+The user cannot do anything about it, and the restored session works,
+cookies included.
 A warning would only be noise in every interactive run and cron mail.
 Anyone debugging a login problem sees the messages with [[-vv]].
 
