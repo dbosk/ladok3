@@ -709,10 +709,8 @@ def extract_data_for_course_registration(course, args):
     else:
       <<extract grade and normalized date from result data>>
 
-    yield component, grade, \
-      normalized_date if args.normalize_date \
-                      else result_data["Examinationsdatum"] if result_data \
-                                                            else None
+    <<choose the exported time>>
+    yield component, grade, time
 
 def filter_course_registration_result(course, component):
   """Return result data for one component in a course registration."""
@@ -729,18 +727,26 @@ def filter_course_registration_result(course, component):
   }
 @
 
+Both exports count a result after the time limit as unfinished.
+Such a result has no normalized date, so we leave its time empty even
+when the user asks for calendar dates.
+A result on the first day has normalized date zero, which is a valid time.
+<<choose the exported time>>=
+time = normalized_date
+if time is not None and not args.normalize_date:
+  time = result_data["Examinationsdatum"]
+@
+
 We want to yield the data in CSV form, so we simply yield a tuple.
-The date is either the normalized date or the date from the result data.
 The student's identifier will be either the LADOK ID or the student name and 
 personnummer, depending on the command line arguments.
 <<yield [[student, component, grade]] and date>>=
+<<choose the exported time>>
 yield student.ladok_id if args.ladok_id \
                        else student, \
       component, \
       grade, \
-      normalized_date if args.normalize_date \
-                      else result_data["Examinationsdatum"] if result_data \
-                                                            else None
+      time
 <<add data command arguments to data parser>>=
 data_parser.add_argument("-l", "--ladok-id", action="store_true",
                          help="Use the LADOK ID for the student, "
@@ -876,8 +882,14 @@ else:
 Let's verify the cut-off with a course that runs for 51 days: an exam passed
 37 days in is kept, at $37/51$ of the course, while a lab passed after the
 course ended counts as not finished when we cut off at the course end.
+The lab must have no date in either format.
 <<test functions>>=
-def test_time_limit_counts_late_results_as_not_finished():
+@pytest.mark.parametrize("normalize_date, exam_time", [
+  (True, pytest.approx(37 / 51)),
+  (False, "2025-10-01"),
+])
+def test_time_limit_counts_late_results_as_not_finished(normalize_date,
+                                                       exam_time):
   exam = SimpleNamespace(code="TEN1")
   lab = SimpleNamespace(code="LAB1")
   course = FakeCourse(
@@ -891,12 +903,12 @@ def test_time_limit_counts_late_results_as_not_finished():
       FakeResult(lab, "P", "2025-11-01"),
     ],
   )
-  args = SimpleNamespace(normalize_date=True, time_limit=1.0,
+  args = SimpleNamespace(normalize_date=normalize_date, time_limit=1.0,
                          components=None)
 
   rows = list(ladok3.data.extract_data_for_course_registration(course, args))
 
-  assert rows == [(exam, "P", pytest.approx(37 / 51)), (lab, "-", None)]
+  assert rows == [(exam, "P", exam_time), (lab, "-", None)]
 @
 
 We must add the command line argument for the limit for the normalized date.
